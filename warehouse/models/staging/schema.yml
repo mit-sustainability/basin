@@ -300,7 +300,9 @@ models:
       - name: emission_factor
         description: "GHG emission factor in kg CO2e/ton"
       - name: co2eq
-        description: "Total GHG emission in kg CO2 equivalence"
+        description: "Total GHG emission in metric tons CO2e (tons x MT CO2e/short ton)"
+        data_tests:
+          - not_null
       - name: year
         description: "Service year"
         data_tests:
@@ -564,14 +566,19 @@ models:
 unit_tests:
   - name: test_waste_split_adjustment
     description: >
-      Scenario: Waste Streams per knowledge:
+      Scenario: Waste Streams per knowledge (factors picked by fiscal year from waste_stream_emission_factor):
         - 22% of recycle to trash
         - 90% of hard-to-recycle to recycle
         - 50% of C & D to recycle
     model: stg_waste_emission
     given:
-      - input: source("raw", "waste_emission_factors_epa")
-        rows: []
+      - input: ref("waste_stream_emission_factor")
+        rows:
+          - { stream: 'C & D', fiscal_year: 2020, emission_factor: 0.58 }
+          - { stream: 'Trash', fiscal_year: 2020, emission_factor: 0.505 }
+          - { stream: 'Hard-to-Recycle Materials', fiscal_year: 2020, emission_factor: 0.505 }
+          - { stream: 'Recycling', fiscal_year: 2020, emission_factor: 0.09 }
+          - { stream: 'Recycling', fiscal_year: 2021, emission_factor: 99 }
       - input: ref("final_waste_recycle")
         rows:
           - { service_date: '2020-04-01', customer_name: 'dummy', material: 'C & D', diverted: 0, tons: 20 }
@@ -580,7 +587,7 @@ unit_tests:
           - { service_date: '2020-04-01', customer_name: 'dummy', material: 'Recycling', diverted: 0, tons: 10 }
     expect:
       rows:
-          - { service_month: '2020-04-01', material: 'C & D', tons_adjusted: 10, tons: 20, co2eq: NULL, year: 2020}
-          - { service_month: '2020-04-01', material: 'Trash', tons_adjusted: 52.2, tons: 50, co2eq: NULL, year: 2020 }
-          - { service_month: '2020-04-01', material: 'Hard-to-Recycle Materials', tons_adjusted: 1, tons: 10, co2eq: NULL, year: 2020 }
-          - { service_month: '2020-04-01', material: 'Recycling', tons_adjusted: 26.8, tons: 10, co2eq: NULL, year: 2020 }
+          - { service_month: '2020-04-01', material: 'C & D', tons_adjusted: 10, tons: 20, co2eq: 5.8, year: 2020}
+          - { service_month: '2020-04-01', material: 'Trash', tons_adjusted: 52.2, tons: 50, co2eq: 26.361, year: 2020 }
+          - { service_month: '2020-04-01', material: 'Hard-to-Recycle Materials', tons_adjusted: 1, tons: 10, co2eq: 0.505, year: 2020 }
+          - { service_month: '2020-04-01', material: 'Recycling', tons_adjusted: 26.8, tons: 10, co2eq: 2.412, year: 2020 }

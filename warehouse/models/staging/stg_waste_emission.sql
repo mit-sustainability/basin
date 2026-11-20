@@ -2,57 +2,19 @@
 {% set residual = 0.22 %}
 {% set hard_split = 0.1 %}
 
-WITH ef AS (
-    SELECT
-        material,
-        recycled,
-        landfilled,
-        combusted,
-        composted,
-        CASE
-            WHEN material = 'Yard Trimmings' THEN 5
-            WHEN material = 'Mixed Organics' THEN 4
-            WHEN material = 'Food Waste' THEN 3
-            WHEN material = 'Mixed Recyclables' THEN 2
-            ELSE 1
-        END AS group_id
-    FROM {{ source("raw", "waste_emission_factors_epa") }}
-    WHERE
-        material IN (
-            'Mixed MSW', 'Yard Trimmings', 'Food Waste', 'Mixed Recyclables', 'Mixed Organics'
-        )
-),
-
-roll AS (
-    SELECT
-        *,
-        CASE
-            WHEN material IN ('Hard-to-Recycle Materials', 'C & D', 'Trash') THEN 1
-            WHEN material = 'Recycling' THEN 2
-            WHEN material = 'Compost' THEN 3
-            WHEN material = 'Other' THEN 4
-            ELSE 5
-        END AS group_id
-    FROM {{ ref("final_waste_recycle") }}
-),
-
--- different category has different combination of landfilled/combusted/composted
-attached_ef AS (
+-- Stream factors come from the emission factor contract, picked by fiscal year
+-- (mapping of streams to EPA Hub material|disposal keys lives in seeds/waste_stream_factor_map.csv)
+WITH attached_ef AS (
     SELECT
         r.service_date,
         r.customer_name,
         r.material,
         r.tons,
-        CASE
-            WHEN
-                r.material IN ('Hard-to-Recycle Materials', 'Other', 'Trash')
-                THEN (e.landfilled + e.combusted) / 2
-            WHEN r.material = 'C & D' THEN e.landfilled
-            WHEN r.material IN ('Compost', 'Yard Waste') THEN e.composted
-            ELSE e.recycled
-        END AS emission_factor
-    FROM roll AS r
-    LEFT JOIN ef AS e ON r.group_id = e.group_id
+        e.emission_factor
+    FROM {{ ref("final_waste_recycle") }} AS r
+    LEFT JOIN {{ ref("waste_stream_emission_factor") }} AS e
+        ON r.material = e.stream
+        AND ({{ fiscal_year('r.service_date') }})::INTEGER = e.fiscal_year
 ),
 
 
