@@ -35,9 +35,17 @@ models:
           - accepted_values:
               values: ['misc.', 'housing', 'meals', 'car', 'train', 'ferry', 'air']
       - name: co2_factor
-        description: CO2 emission factor in kg/$ from USEEIO_v2 using 2012 dollars
+        description: Supply Chain factor (kg CO2e/USD, with margins) from emission_factor_by_fiscal_year; 0 for misc.
+      - name: dollar_year
+        description: USD year of the assigned factor set (null for misc.)
+      - name: ef_version
+        description: Emission factor release used for this row's fiscal year
+      - name: spend_in_factor_dollars
+        description: Expense converted by CPI from the trip calendar year to dollar_year
       - name: mtco2
-        description: CO2 emission in megatons
+        description: GHG emission in metric tons CO2e
+        data_tests:
+          - not_null
   - name: stg_cost_object_rollup
     description: "Mapping database for cost_object ID to DLC and School areas, grouped into larger school areas"
     meta:
