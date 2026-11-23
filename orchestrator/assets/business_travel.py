@@ -4,6 +4,7 @@ from dagster_aws.pipes import PipesLambdaClient
 from dagster import (
     AssetExecutionContext,
     asset,
+    Failure,
     get_dagster_logger,
     Output,
     ResourceParam,
@@ -27,15 +28,49 @@ from orchestrator.resources.mit_warehouse import MITWHRSResource
 logger = get_dagster_logger()
 
 
-# TODO: update the trip_end_date to be a date range when updating a new FY
 class TravelSpendingData(pa.DataFrameModel):
     """Validate the output data schema of travel spending asset"""
 
     expense_amount: Series[float] = pa.Field(description="Expense Amount")
     expense_type: Series[str] = pa.Field(description="Expense Type")
-    trip_end_date: Series[DateTime] = pa.Field(lt="2025-07-01", description="Travel Spending Report Date")
-    cost_object: Series[int] = pa.Field(ge=0, description="Cost Object ID", coerce=True)
+    trip_end_date: Series[DateTime] = pa.Field(description="Sent for Payment Date")
+    cost_object: Series[str] = pa.Field(str_matches=r"^[0-9A-Za-z]+$", description="Cost Object ID, kept as text")
     last_update: Series[DateTime] = pa.Field(description="Date of last update")
+
+    @pa.check("trip_end_date")
+    def not_in_future(cls, dates: Series[DateTime]) -> Series[bool]:
+        """Catch mistyped dates; evaluated at validation time, not import time."""
+        return dates <= pd.Timestamp.now()
+
+
+TRAVEL_COLUMNS = {
+    "Expense Amount (reimbursement currency)": "expense_amount",
+    "Expense Type": "expense_type",
+    "Sent for Payment Date": "trip_end_date",
+    "Org Unit 1 - Code": "cost_object",
+}
+MAX_DROPPED_SHARE = 0.01  # ponytail: fixed 1% tolerance; make it run config if a quarter legitimately needs more
+
+
+def clean_new_entries(new_entries: pd.DataFrame, last_entry_date: pd.Timestamp) -> tuple[pd.DataFrame, int]:
+    """Drop rows missing required values and check no month is missing.
+
+    Returns the renamed rows to append and the number of dropped rows. Raises Failure when more than
+    MAX_DROPPED_SHARE of rows are dropped, or when a month between the last loaded month and the newest
+    month has no rows (a lost quarter or a missing spill sheet).
+    """
+    df = new_entries[[*TRAVEL_COLUMNS, "last_update"]].rename(columns=TRAVEL_COLUMNS)
+    kept = df.dropna()
+    dropped = len(df) - len(kept)
+    if dropped > MAX_DROPPED_SHARE * len(df):
+        raise Failure(f"{dropped} of {len(df)} new travel rows are missing required values")
+
+    months = kept["trip_end_date"].dt.to_period("M")
+    start = min(pd.Timestamp(last_entry_date).to_period("M") + 1, months.min())
+    missing = sorted(set(pd.period_range(start, months.max(), freq="M")) - set(months))
+    if missing:
+        raise Failure(f"New travel data has no rows for {', '.join(map(str, missing))}")
+    return kept.sort_values("trip_end_date"), dropped
 
 
 def concatenate_csv(unprocessed, s3_client, src_bucket):
@@ -47,7 +82,7 @@ def concatenate_csv(unprocessed, s3_client, src_bucket):
     dfs = []
     for file_key in unprocessed:
         obj = s3_client.get_object(Bucket=src_bucket, Key=file_key)
-        df = pd.read_csv(obj["Body"])
+        df = pd.read_csv(obj["Body"], dtype={"Org Unit 1 - Code": str})
         df["last_update"] = datetime.now()
         dfs.append(df)
     return pd.concat(dfs, ignore_index=True)
@@ -81,20 +116,6 @@ def travel_spending(
     source_bucket = "mitos-landing-zone"
     target_table = "travel_spending"
 
-    required_cols = [
-        "Expense Amount (reimbursement currency)",
-        "Expense Type",
-        "Sent for Payment Date",
-        "Org Unit 1 - Code",
-        "last_update",
-    ]
-    cols_mapping = {
-        required_cols[0]: "expense_amount",
-        required_cols[1]: "expense_type",
-        required_cols[2]: "trip_end_date",
-        required_cols[3]: "cost_object",
-    }
-
     # Get last_update and last_entry_date from warehouse
     engine = pg_engine.create_engine()
     logger.info("Check last update of the travel_spending table")
@@ -115,6 +136,18 @@ def travel_spending(
                 trip_end_date, update_date = row
                 last_update = pytz.utc.localize(update_date)
                 last_entry_date = np.datetime64(pytz.utc.localize(trip_end_date).replace(tzinfo=None))
+            # ponytail: one-time migration of cost_object from double precision to text; delete once prod has run it
+            conn.execute(
+                text(
+                    f"""DO $$ BEGIN
+                    IF (SELECT data_type FROM information_schema.columns
+                        WHERE table_schema = 'raw' AND table_name = '{target_table}'
+                        AND column_name = 'cost_object') <> 'text' THEN
+                        ALTER TABLE raw.{target_table}
+                            ALTER COLUMN cost_object TYPE text USING cost_object::bigint::text;
+                    END IF; END $$"""
+                )
+            )
         conn.commit()
     # Get s3 objects and filter new entries
     s3_client = s3.get_client()
@@ -125,21 +158,19 @@ def travel_spending(
         if (obj["LastModified"] > last_update) and (obj["Key"].endswith(".csv"))
     ]
 
-    # Concatenate and append new rows if there are new entries, select relevant columns
-    new_entries_count = 0
-    try:
+    # Concatenate and append new rows if there are new entries
+    df_out, dropped = empty_dataframe_from_model(TravelSpendingData), 0
+    new_entries = pd.DataFrame()
+    if unprocessed:
         new_entries = concatenate_csv(unprocessed, s3_client, source_bucket)
         new_entries["Sent for Payment Date"] = pd.to_datetime(new_entries["Sent for Payment Date"])
         new_entries = new_entries[new_entries["Sent for Payment Date"] > last_entry_date]
-        new_entries_count = len(new_entries.index)
-    except ValueError:
+    if len(new_entries) > 0:
+        df_out, dropped = clean_new_entries(new_entries, last_entry_date)
+        logger.info(f"Adding {len(df_out)} new entries to the travel_spending table ({dropped} dropped)")
+    else:
         logger.info("No new entries found, appending no new entries to the travel_spending table")
-        df_out = empty_dataframe_from_model(TravelSpendingData)
-    if new_entries_count > 0:
-        logger.info(f"Adding {new_entries_count} new entries to the travel_spending table")
-        df_out = new_entries[required_cols].rename(columns=cols_mapping).dropna()
-        df_out = df_out.sort_values("trip_end_date")
-    return Output(df_out, metadata={"New entry count": new_entries_count})
+    return Output(df_out, metadata={"New entry count": len(df_out), "Dropped rows": dropped})
 
 
 @asset(

@@ -52,7 +52,9 @@ models:
       owner: yu_cheng@mit.edu
     columns:
       - name: cost_object
-        description: "Cost Object ID"
+        description: "Cost Object ID, as text (some IDs are S-prefixed)"
+        data_tests:
+          - unique  # travel and purchased goods join on it; a duplicate would double their rows
       - name: dlc_name
         description: "MIT Department, Lab, and Center name"
       - name: school_area
