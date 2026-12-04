@@ -21,6 +21,7 @@ new_batch AS (
                     'Other',
                     'C & D',
                     'Yard Waste',
+                    'Metal',
                     'Hard-to-Recycle Materials'
                 )
                 THEN "Tons"

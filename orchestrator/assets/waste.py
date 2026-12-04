@@ -38,7 +38,7 @@ class WasteNewbatchData(pa.DataFrameModel):
     service_street: Series[str] = pa.Field(alias="Service Street", description="Waste collection site street")
     service_date: Series[DateTime] = pa.Field(alias="Service Date", description="Service Date")
     Material: Series[str] = pa.Field(
-        isin=["Trash", "Compost", "Recycling", "C & D", "Yard Waste", "Other"],
+        isin=["Trash", "Compost", "Recycling", "C & D", "Yard Waste", "Metal", "Other"],
         description="Waste category",
     )
     Tons: Series[float] = pa.Field(description="Total tonnage of waste collected")
