@@ -3,7 +3,7 @@
 WITH filled AS (
     SELECT
         *,
-        {{ fiscal_year('invoice_date') }}  AS fiscal_year,
+        ({{ fiscal_year('invoice_date') }})::INTEGER AS fiscal_year,
         EXTRACT(YEAR FROM "invoice_date") AS invoice_year,
         COALESCE("commodity", "po_line_commodity") AS commodity_filled,
         "total"::FLOAT AS spend
@@ -22,13 +22,19 @@ attached AS (
         ON f.commodity_filled = m.level_3
 ),
 
+-- Factor set and its dollar year are picked per fiscal year by the emission factor contract
 ef AS (
     SELECT
         a.*,
-        n."Supply Chain Emission Factors with Margins" AS emission_factor
+        e.factor_value AS emission_factor,
+        e.dollar_year,
+        e.version AS ef_version
     FROM attached AS a
-    LEFT JOIN {{ source('raw', 'emission_factor_naics') }} AS n
-        ON a.code = n."Code"
+    LEFT JOIN {{ ref('emission_factor_by_fiscal_year') }} AS e
+        ON e.category = 'purchased_goods'
+        AND e.fiscal_year = a.fiscal_year
+        AND e.factor_key = a.code
+        AND e.factor_basis = 'spend'
     WHERE
         a.header_status IN ('Approved')
         AND a.po_status IN ('Closed', 'Soft Closed', 'Issued')
@@ -39,14 +45,6 @@ current_cpi AS (
         year,
         value
     FROM {{ source('raw', 'annual_cpi_index') }} ORDER BY year DESC LIMIT 1
-),
-
-target_cpi AS (
-    SELECT
-        year,
-        value
-    FROM {{ source('raw', 'annual_cpi_index') }}
-    WHERE "year" = 2021
 ),
 
 tagged_cpi AS (
@@ -75,7 +73,9 @@ adjusted AS (
         cost_object::INTEGER AS cost_object,
         code,
         emission_factor,
-        spend * (SELECT value FROM target_cpi) / src AS adjusted_spend_2021,
+        dollar_year,
+        ef_version,
+        {{ inflate_to_dollar_year('spend', 'invoice_year', 'dollar_year') }} AS spend_in_factor_dollars,
         spend * (SELECT value FROM current_cpi) / src AS inflated_spend
     FROM tagged_cpi
 ),
@@ -110,6 +110,6 @@ cost_tagged AS (
 --Convert emission unit from kgco2 to mtco2
 SELECT
     *,
-    emission_factor * adjusted_spend_2021 / 1000 AS mtco2,
+    emission_factor * spend_in_factor_dollars / 1000 AS mtco2,
     CURRENT_TIMESTAMP AS last_update
 FROM cost_tagged

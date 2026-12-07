@@ -6,11 +6,7 @@ WITH lab AS (
         expense_amount,
         cost_object,
         trip_end_date,
-        CASE
-            WHEN EXTRACT(MONTH FROM trip_end_date) < 7
-                THEN EXTRACT(YEAR FROM trip_end_date)
-            ELSE EXTRACT(YEAR FROM trip_end_date) + 1
-        END AS fiscal_year,
+        ({{ fiscal_year('trip_end_date') }})::INTEGER AS fiscal_year,
         ROW_NUMBER() OVER (ORDER BY trip_end_date) AS transaction_id,
         EXTRACT(YEAR FROM trip_end_date) AS cal_year
     FROM {{ source('raw', 'travel_spending') }}
@@ -21,14 +17,6 @@ current_cpi AS (
         year,
         value
     FROM {{ source('raw', 'annual_cpi_index') }} ORDER BY year DESC LIMIT 1
-),
-
-target_cpi AS (
-    SELECT
-        year,
-        value
-    FROM {{ source('raw', 'annual_cpi_index') }}
-    WHERE "year" = 2012
 ),
 
 attached AS (
@@ -44,7 +32,6 @@ attached AS (
 adjusted AS (
     SELECT
         transaction_id,
-        expense_amount * (SELECT value FROM target_cpi) / src AS inflated_exp_2012,
         expense_amount * (SELECT value FROM current_cpi) / src AS inflated_exp_amount,
         cal_year,
         fiscal_year,
@@ -86,29 +73,33 @@ em AS (
         ON LOWER(t.expense_type) LIKE '%' || e.expense_type || '%'
 ),
 
-ef AS (
-    SELECT
-        CASE
-            WHEN "Code" = '721000' THEN 'housing'
-            WHEN "Code" = '722211' THEN 'meals'
-            WHEN "Code" = '481000' THEN 'air'
-            WHEN "Code" = '482000' THEN 'train'
-            WHEN "Code" = '483000' THEN 'ferry'
-            WHEN "Code" = '485000' THEN 'car'
-            ELSE 'misc.'
-        END AS transport_mode,
-        emission_factor
-    FROM {{ source('raw', 'emission_factor_useeio_v2') }}
-    WHERE "Code" IN ('721000', '722211', '481000', '482000', '483000', '485000')
+-- ponytail: six fixed modes, inline instead of a seed; move to a seed if the list grows
+mode_code (transport_mode, code) AS (
+    VALUES
+        ('housing', '721000'),
+        ('meals', '722211'),
+        ('air', '481000'),
+        ('train', '482000'),
+        ('ferry', '483000'),
+        ('car', '485000')
 ),
 
+-- Factor set and its dollar year are picked per fiscal year by the emission factor contract.
+-- misc. has no code and keeps factor 0; a coded mode without a factor stays NULL (caught by not_null on mtco2).
 factor AS (
     SELECT
         e.*,
-        COALESCE(ef."emission_factor", 0) AS co2_factor
+        CASE WHEN mc.code IS NULL THEN 0 ELSE ef.factor_value END AS co2_factor,
+        ef.dollar_year,
+        ef.version AS ef_version
     FROM (SELECT * FROM em WHERE rn = 1) AS e
-    LEFT JOIN ef
-        ON e.transport_mode = ef.transport_mode
+    LEFT JOIN mode_code AS mc
+        ON e.transport_mode = mc.transport_mode
+    LEFT JOIN {{ ref('emission_factor_by_fiscal_year') }} AS ef
+        ON ef.category = 'business_travel'
+        AND ef.fiscal_year = e.fiscal_year
+        AND ef.factor_key = mc.code
+        AND ef.factor_basis = 'spend'
 ),
 
 -- Add expense group for visualization from transport mode
@@ -138,5 +129,11 @@ SELECT
     c.expense_group,
     c.transport_mode,
     c.co2_factor,
-    c.co2_factor * c.inflated_exp_2012 / 1000 AS mtco2
+    c.dollar_year,
+    c.ef_version,
+    {{ inflate_to_dollar_year('c.expense_amount', 'c.cal_year', 'c.dollar_year') }} AS spend_in_factor_dollars,
+    CASE
+        WHEN c.co2_factor = 0 THEN 0
+        ELSE c.co2_factor * {{ inflate_to_dollar_year('c.expense_amount', 'c.cal_year', 'c.dollar_year') }} / 1000
+    END AS mtco2
 FROM cat AS c

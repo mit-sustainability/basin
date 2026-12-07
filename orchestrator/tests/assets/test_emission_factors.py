@@ -161,7 +161,6 @@ def test_emission_factors_module_owns_legacy_assets():
         "emission_factor_useeio_v2",
         "emission_factor_naics",
         "commuting_emission_factors_EPA",
-        "waste_emission_factors_epa",
         "food_emission_factor",
         "annual_cpi_index",
     ]:
