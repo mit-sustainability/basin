@@ -62,19 +62,32 @@ def test_orchestrator_definitions_register_emission_factor_archive_job():
     } <= {key.to_user_string() for key in job.asset_layer.executable_asset_keys}
 
 
-def test_business_asset_job_covers_travel_factor_and_cpi_inputs():
+
+EF_AND_CPI = {
+    "annual_cpi_index",
+    "ef_archive_supply_chain",
+    "ef_archive_cornerstone_eeio",
+    "ef_archive_ghg_ef_hub",
+    "ef_archive_simap_food",
+    "raw/emission_factor_assignment",
+    "staging/stg_emission_factor_archive",
+    "staging/emission_factor_by_fiscal_year",
+}
+
+
+def _job_keys(name):
     import orchestrator
 
-    job = orchestrator.defs.resolve_job_def("business_asset_job")
+    return {key.to_user_string() for key in orchestrator.defs.resolve_job_def(name).asset_layer.executable_asset_keys}
 
-    assert {
-        "travel_spending",
-        "annual_cpi_index",
-        "ef_archive_supply_chain",
-        "raw/emission_factor_assignment",
-        "staging/stg_emission_factor_archive",
-        "staging/emission_factor_by_fiscal_year",
-        "staging/stg_cost_object_rollup",
-        "staging/stg_travel_spending",
-        "dhub_travel_spending",
-    } <= {key.to_user_string() for key in job.asset_layer.executable_asset_keys}
+
+def test_only_emission_factor_archive_job_refreshes_factors_and_cpi():
+    assert EF_AND_CPI <= _job_keys("emission_factor_archive_job")
+    for job in ["business_asset_job", "purchased_goods_job", "waste_asset_job", "construction_asset_job"]:
+        assert not EF_AND_CPI & _job_keys(job), job
+
+
+def test_pipeline_jobs_keep_their_own_assets():
+    assert {"travel_spending", "staging/stg_cost_object_rollup", "staging/stg_travel_spending", "dhub_travel_spending"} <= _job_keys("business_asset_job")
+    assert {"purchased_goods_invoice", "purchased_goods_mapping", "staging/stg_purchased_goods_invoice"} <= _job_keys("purchased_goods_job")
+    assert {"newbatch_waste_recycle", "raw/waste_stream_factor_map", "staging/waste_stream_emission_factor", "final/final_waste_emission"} <= _job_keys("waste_asset_job")
