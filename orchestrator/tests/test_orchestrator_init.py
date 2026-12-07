@@ -51,6 +51,7 @@ def test_orchestrator_definitions_register_emission_factor_archive_job():
     job = orchestrator.defs.resolve_job_def("emission_factor_archive_job")
 
     assert {
+        "annual_cpi_index",
         "ef_archive_supply_chain",
         "ef_archive_cornerstone_eeio",
         "ef_archive_ghg_ef_hub",
@@ -58,4 +59,22 @@ def test_orchestrator_definitions_register_emission_factor_archive_job():
         "raw/emission_factor_assignment",
         "staging/stg_emission_factor_archive",
         "staging/emission_factor_by_fiscal_year",
+    } <= {key.to_user_string() for key in job.asset_layer.executable_asset_keys}
+
+
+def test_business_asset_job_covers_travel_factor_and_cpi_inputs():
+    import orchestrator
+
+    job = orchestrator.defs.resolve_job_def("business_asset_job")
+
+    assert {
+        "travel_spending",
+        "annual_cpi_index",
+        "ef_archive_supply_chain",
+        "raw/emission_factor_assignment",
+        "staging/stg_emission_factor_archive",
+        "staging/emission_factor_by_fiscal_year",
+        "staging/stg_cost_object_rollup",
+        "staging/stg_travel_spending",
+        "dhub_travel_spending",
     } <= {key.to_user_string() for key in job.asset_layer.executable_asset_keys}
