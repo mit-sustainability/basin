@@ -52,12 +52,25 @@ TRAVEL_COLUMNS = {
 MAX_DROPPED_SHARE = 0.01  # ponytail: fixed 1% tolerance; make it run config if a quarter legitimately needs more
 
 
-def clean_new_entries(new_entries: pd.DataFrame, last_entry_date: pd.Timestamp) -> tuple[pd.DataFrame, int]:
+def select_new_entries(entries: pd.DataFrame, last_entry_date: pd.Timestamp | None) -> pd.DataFrame:
+    """Keep rows paid after the last loaded date, plus rows with a blank payment date.
+
+    Blank dates are kept so clean_new_entries counts them against MAX_DROPPED_SHARE instead of
+    the watermark filter dropping them silently. With no watermark (empty table) every row is new.
+    """
+    if last_entry_date is None:
+        return entries
+    dates = entries["Sent for Payment Date"]
+    return entries[(dates > last_entry_date) | dates.isna()]
+
+
+def clean_new_entries(new_entries: pd.DataFrame, last_entry_date: pd.Timestamp | None) -> tuple[pd.DataFrame, int]:
     """Drop rows missing required values and check no month is missing.
 
     Returns the renamed rows to append and the number of dropped rows. Raises Failure when more than
     MAX_DROPPED_SHARE of rows are dropped, or when a month between the last loaded month and the newest
-    month has no rows (a lost quarter or a missing spill sheet).
+    month has no rows (a lost quarter or a missing spill sheet). With no last loaded month (initial
+    load), continuity is checked from the first incoming month.
     """
     df = new_entries[[*TRAVEL_COLUMNS, "last_update"]].rename(columns=TRAVEL_COLUMNS)
     kept = df.dropna()
@@ -66,7 +79,9 @@ def clean_new_entries(new_entries: pd.DataFrame, last_entry_date: pd.Timestamp) 
         raise Failure(f"{dropped} of {len(df)} new travel rows are missing required values")
 
     months = kept["trip_end_date"].dt.to_period("M")
-    start = min(pd.Timestamp(last_entry_date).to_period("M") + 1, months.min())
+    start = months.min()
+    if last_entry_date is not None:
+        start = min(pd.Timestamp(last_entry_date).to_period("M") + 1, start)
     missing = sorted(set(pd.period_range(start, months.max(), freq="M")) - set(months))
     if missing:
         raise Failure(f"New travel data has no rows for {', '.join(map(str, missing))}")
@@ -124,7 +139,8 @@ def travel_spending(
             text(f"SELECT EXISTS (SELECT FROM information_schema.tables WHERE table_name = '{target_table}')")
         )
         table_exists = result.scalar()
-        last_update = last_entry_date = datetime(2020, 1, 1, tzinfo=pytz.UTC)
+        last_update = datetime(2020, 1, 1, tzinfo=pytz.UTC)
+        last_entry_date = None  # no stored rows: initial load
         if table_exists:
             date_query = f"""
                             SELECT trip_end_date, last_update
@@ -164,7 +180,7 @@ def travel_spending(
     if unprocessed:
         new_entries = concatenate_csv(unprocessed, s3_client, source_bucket)
         new_entries["Sent for Payment Date"] = pd.to_datetime(new_entries["Sent for Payment Date"])
-        new_entries = new_entries[new_entries["Sent for Payment Date"] > last_entry_date]
+        new_entries = select_new_entries(new_entries, last_entry_date)
     if len(new_entries) > 0:
         df_out, dropped = clean_new_entries(new_entries, last_entry_date)
         logger.info(f"Adding {len(df_out)} new entries to the travel_spending table ({dropped} dropped)")

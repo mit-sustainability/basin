@@ -5,7 +5,7 @@ import pandas as pd
 import pandera as pa
 import pytest
 
-from orchestrator.assets.business_travel import TravelSpendingData, clean_new_entries
+from orchestrator.assets.business_travel import TravelSpendingData, clean_new_entries, select_new_entries
 
 COLS = ["Expense Amount (reimbursement currency)", "Expense Type", "Sent for Payment Date", "Org Unit 1 - Code"]
 
@@ -50,6 +50,25 @@ def test_clean_new_entries_fails_on_a_missing_month():
 def test_clean_new_entries_fails_when_new_data_skips_past_the_last_loaded_month():
     with pytest.raises(Failure, match="2025-07"):
         clean_new_entries(_entries(_month_rows(["2025-08"])), pd.Timestamp("2025-06-30"))
+
+
+def test_select_new_entries_keeps_blank_dates_for_the_missing_value_guard():
+    rows = _month_rows(["2025-06", "2025-07"]) + [[10.0, "Airfare", None, "2502836"]]
+    new = select_new_entries(_entries(rows), pd.Timestamp("2025-06-30"))
+    assert len(new) == 2  # 2025-07 row plus the blank-date row; 2025-06 is already loaded
+    with pytest.raises(Failure, match="1 of 2 new travel rows"):
+        clean_new_entries(new, pd.Timestamp("2025-06-30"))
+
+
+def test_select_new_entries_without_watermark_keeps_everything():
+    assert len(select_new_entries(_entries(_month_rows(["2020-01", "2025-07"])), None)) == 2
+
+
+def test_clean_new_entries_initial_load_checks_continuity_from_first_incoming_month():
+    out, dropped = clean_new_entries(_entries(_month_rows(["2025-07", "2025-08"])), None)
+    assert (len(out), dropped) == (2, 0)
+    with pytest.raises(Failure, match="2025-08"):
+        clean_new_entries(_entries(_month_rows(["2025-07", "2025-09"])), None)
 
 
 def test_schema_rejects_future_dates_and_accepts_text_cost_objects():
