@@ -22,6 +22,9 @@ materialize_dbt_models_schedule = build_schedule_from_dbt_selection(
     cron_schedule="0 0 * * *",
     dbt_select="fqn:*",
 )
+# The dbt helper only creates this job as the schedule's target; register it in Definitions.jobs
+# so it stays launchable manually while the schedule is unregistered.
+materialize_dbt_models_job = materialize_dbt_models_schedule.job
 
 business_travel_schedule = ScheduleDefinition(job=business_asset_job, cron_schedule="0 0 1 * *")
 

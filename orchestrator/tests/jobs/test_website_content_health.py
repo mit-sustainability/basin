@@ -14,3 +14,9 @@ def test_no_schedules_registered():
     from orchestrator import defs
 
     assert list(defs.schedules or []) == []
+
+
+def test_materialize_dbt_models_job_registered_without_schedule():
+    from orchestrator import defs
+
+    assert defs.resolve_job_def("materialize_dbt_models").name == "materialize_dbt_models"
