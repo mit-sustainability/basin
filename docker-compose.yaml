@@ -1,85 +1,85 @@
-version: '2'
+# All services use the same image (DAGSTER_IMAGE).
+#
+# dagster-code-server is the one long-lived process that loads `orchestrator`.
+# The webserver and daemon reach it over gRPC (orchestrator/workspace.docker.yaml)
+# instead of each spawning their own code-server subprocess, which they replaced
+# on missed heartbeats and which intermittently died mid-import ("gRPC server
+# exited with return code 1 while starting up"), failing the run that needed it.
+# Runs launch inside the code-server container, so it gets the same env, volume
+# and ulimits as the others. Local `dagster dev` keeps using workspace.yaml.
+x-dagster-common: &dagster-common
+  image: ${DAGSTER_IMAGE}
+  ulimits:
+    nproc: 8192
+    nofile:
+      soft: 32768
+      hard: 32768
+  environment:
+    - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION}
+    - PG_WAREHOUSE_HOST=${PG_WAREHOUSE_HOST}
+    - PG_USER=${PG_USER}
+    - PG_PASSWORD=${PG_PASSWORD}
+    - DWRHS_HOST=${DWRHS_HOST}
+    - DWRHS_USER=${DWRHS_USER}
+    - DWRHS_PASSWORD=${DWRHS_PASSWORD}
+    - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+    - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+    - DATAHUB_API_KEY=${DATAHUB_API_KEY}
+    - CONFLUENCE_PAT=${CONFLUENCE_PAT}
+    - FOOD_API_ENDPOINT=${FOOD_API_ENDPOINT}
+    - EM_WAREHOUSE_HOST=${EM_WAREHOUSE_HOST}
+    - EM_USER=${EM_USER}
+    - EM_PASSWORD=${EM_PASSWORD}
+    - ECS_CLUSTER=${ECS_CLUSTER}
+    - ECS_TASK_DEFINITION=${ECS_TASK_DEFINITION}
+    - ECS_CONTAINER_NAME=${ECS_CONTAINER_NAME}
+    - ECS_SUBNET_IDS=${ECS_SUBNET_IDS}
+    - ECS_SECURITY_GROUP_IDS=${ECS_SECURITY_GROUP_IDS}
+    - ECS_ASSIGN_PUBLIC_IP=${ECS_ASSIGN_PUBLIC_IP}
+    - ECS_CAPACITY_PROVIDER_STRATEGY=${ECS_CAPACITY_PROVIDER_STRATEGY}
+    - MBTA_TRANSIT_USERNAME=${MBTA_TRANSIT_USERNAME}
+    - MBTA_TRANSIT_PASSWORD=${MBTA_TRANSIT_PASSWORD}
+    - DROPBOX_REFRESH_TOKEN=${DROPBOX_REFRESH_TOKEN}
+    - DROPBOX_APP_KEY=${DROPBOX_APP_KEY}
+    - DROPBOX_APP_SECRET=${DROPBOX_APP_SECRET}
+    - ARCGIS_CLIENT_ID=${ARCGIS_CLIENT_ID}
+    - ARCGIS_CLIENT_SECRET=${ARCGIS_CLIENT_SECRET}
+    - ARCGIS_OUTDOOR_HEAT_LAYER_URL=${ARCGIS_OUTDOOR_HEAT_LAYER_URL}
+    - ARCGIS_OUTDOOR_HEAT_TIMESERIES_URL=${ARCGIS_OUTDOOR_HEAT_TIMESERIES_URL}
+    - INDOOR_HEAT_OUTPUT_DIR=/opt/dagster/output
+  volumes:
+    - /var/www/indoor-heat-2026/data:/opt/dagster/output
+  restart: unless-stopped
 
 services:
+  dagster-code-server:
+    <<: *dagster-common
+    command:
+      [
+        "dagster", "code-server", "start",
+        "-h", "0.0.0.0", "-p", "4000",
+        "-m", "orchestrator", "-d", "/opt/dagster/app",
+        "--location-name", "orchestrator",
+      ]
+    healthcheck:
+      test: ["CMD", "dagster", "api", "grpc-health-check", "-h", "localhost", "-p", "4000"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
   dagster-webserver:
-    image: ${DAGSTER_IMAGE}
-    environment:
-      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION}
-      - PG_WAREHOUSE_HOST=${PG_WAREHOUSE_HOST}
-      - PG_USER=${PG_USER}
-      - PG_PASSWORD=${PG_PASSWORD}
-      - DWRHS_HOST=${DWRHS_HOST}
-      - DWRHS_USER=${DWRHS_USER}
-      - DWRHS_PASSWORD=${DWRHS_PASSWORD}
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - DATAHUB_API_KEY=${DATAHUB_API_KEY}
-      - CONFLUENCE_PAT=${CONFLUENCE_PAT}
-      - FOOD_API_ENDPOINT=${FOOD_API_ENDPOINT}
-      - EM_WAREHOUSE_HOST=${EM_WAREHOUSE_HOST}
-      - EM_USER=${EM_USER}
-      - EM_PASSWORD=${EM_PASSWORD}
-      - ECS_CLUSTER=${ECS_CLUSTER}
-      - ECS_TASK_DEFINITION=${ECS_TASK_DEFINITION}
-      - ECS_CONTAINER_NAME=${ECS_CONTAINER_NAME}
-      - ECS_SUBNET_IDS=${ECS_SUBNET_IDS}
-      - ECS_SECURITY_GROUP_IDS=${ECS_SECURITY_GROUP_IDS}
-      - ECS_ASSIGN_PUBLIC_IP=${ECS_ASSIGN_PUBLIC_IP}
-      - ECS_CAPACITY_PROVIDER_STRATEGY=${ECS_CAPACITY_PROVIDER_STRATEGY}
-      - MBTA_TRANSIT_USERNAME=${MBTA_TRANSIT_USERNAME}
-      - MBTA_TRANSIT_PASSWORD=${MBTA_TRANSIT_PASSWORD}
-      - DROPBOX_REFRESH_TOKEN=${DROPBOX_REFRESH_TOKEN}
-      - DROPBOX_APP_KEY=${DROPBOX_APP_KEY}
-      - DROPBOX_APP_SECRET=${DROPBOX_APP_SECRET}
-      - ARCGIS_CLIENT_ID=${ARCGIS_CLIENT_ID}
-      - ARCGIS_CLIENT_SECRET=${ARCGIS_CLIENT_SECRET}
-      - ARCGIS_OUTDOOR_HEAT_LAYER_URL=${ARCGIS_OUTDOOR_HEAT_LAYER_URL}
-      - ARCGIS_OUTDOOR_HEAT_TIMESERIES_URL=${ARCGIS_OUTDOOR_HEAT_TIMESERIES_URL}
-      - INDOOR_HEAT_OUTPUT_DIR=/opt/dagster/output
-    volumes:
-      - /var/www/indoor-heat-2026/data:/opt/dagster/output
+    <<: *dagster-common
+    command: ["dagster-webserver", "-w", "workspace.docker.yaml", "-h", "0.0.0.0", "-p", "3000"]
     ports:
       - 3000:3000
+    depends_on:
+      dagster-code-server:
+        condition: service_healthy
+
   dagster-daemon:
-    image: ${DAGSTER_IMAGE}
-    ulimits:
-      nproc: 8192
-      nofile:
-        soft: 32768
-        hard: 32768
-    environment:
-      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION}
-      - PG_WAREHOUSE_HOST=${PG_WAREHOUSE_HOST}
-      - PG_USER=${PG_USER}
-      - PG_PASSWORD=${PG_PASSWORD}
-      - DWRHS_HOST=${DWRHS_HOST}
-      - DWRHS_USER=${DWRHS_USER}
-      - DWRHS_PASSWORD=${DWRHS_PASSWORD}
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - DATAHUB_API_KEY=${DATAHUB_API_KEY}
-      - CONFLUENCE_PAT=${CONFLUENCE_PAT}
-      - FOOD_API_ENDPOINT=${FOOD_API_ENDPOINT}
-      - EM_WAREHOUSE_HOST=${EM_WAREHOUSE_HOST}
-      - EM_USER=${EM_USER}
-      - EM_PASSWORD=${EM_PASSWORD}
-      - ECS_CLUSTER=${ECS_CLUSTER}
-      - ECS_TASK_DEFINITION=${ECS_TASK_DEFINITION}
-      - ECS_CONTAINER_NAME=${ECS_CONTAINER_NAME}
-      - ECS_SUBNET_IDS=${ECS_SUBNET_IDS}
-      - ECS_SECURITY_GROUP_IDS=${ECS_SECURITY_GROUP_IDS}
-      - ECS_ASSIGN_PUBLIC_IP=${ECS_ASSIGN_PUBLIC_IP}
-      - ECS_CAPACITY_PROVIDER_STRATEGY=${ECS_CAPACITY_PROVIDER_STRATEGY}
-      - MBTA_TRANSIT_USERNAME=${MBTA_TRANSIT_USERNAME}
-      - MBTA_TRANSIT_PASSWORD=${MBTA_TRANSIT_PASSWORD}
-      - DROPBOX_REFRESH_TOKEN=${DROPBOX_REFRESH_TOKEN}
-      - DROPBOX_APP_KEY=${DROPBOX_APP_KEY}
-      - DROPBOX_APP_SECRET=${DROPBOX_APP_SECRET}
-      - ARCGIS_CLIENT_ID=${ARCGIS_CLIENT_ID}
-      - ARCGIS_CLIENT_SECRET=${ARCGIS_CLIENT_SECRET}
-      - ARCGIS_OUTDOOR_HEAT_LAYER_URL=${ARCGIS_OUTDOOR_HEAT_LAYER_URL}
-      - ARCGIS_OUTDOOR_HEAT_TIMESERIES_URL=${ARCGIS_OUTDOOR_HEAT_TIMESERIES_URL}
-      - INDOOR_HEAT_OUTPUT_DIR=/opt/dagster/output
-    volumes:
-      - /var/www/indoor-heat-2026/data:/opt/dagster/output
-    command: "dagster-daemon run"
+    <<: *dagster-common
+    command: ["dagster-daemon", "run", "-w", "workspace.docker.yaml"]
+    depends_on:
+      dagster-code-server:
+        condition: service_healthy

@@ -1,0 +1,9 @@
+# Used by the docker-compose webserver and daemon (`-w workspace.docker.yaml`).
+# They connect to the long-lived dagster-code-server service instead of each
+# spawning (and periodically respawning) their own code-server subprocess.
+# Local `dagster dev` keeps using workspace.yaml.
+load_from:
+  - grpc_server:
+      host: dagster-code-server
+      port: 4000
+      location_name: orchestrator
