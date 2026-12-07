@@ -34,9 +34,10 @@
 
 ### Execution triggers
 
-- `orchestrator/schedules/mitos_warehouse.py` defines:
+- `orchestrator/schedules/mitos_warehouse.py` defines the schedules below, but registers none (`schedules = []`): all are paused and jobs run manually during the emission factor migration (2026-12). Re-enable by adding them back to the list:
   - a daily dbt materialization schedule across all dbt assets
   - a monthly business travel job schedule
+  - a weekly outdoor heat schedule (Monday 00:00 UTC)
   - a weekly website content health schedule that fans out five partitioned runs across the MIT Sustainability crawl
 - `orchestrator/sensors/s3_bucket.py` defines an S3 file update sensor that triggers the GHG inventory job when `all-scopes-sync/quickbase_data.csv` changes in `mitos-landing-zone`.
 - Local developer entry points:

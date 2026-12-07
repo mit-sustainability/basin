@@ -8,3 +8,9 @@ def test_website_content_health_schedule_exists():
 
 def test_website_content_health_link_check_job_exists():
     assert website_content_health_link_check_job is not None
+
+
+def test_no_schedules_registered():
+    from orchestrator import defs
+
+    assert list(defs.schedules or []) == []
