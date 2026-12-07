@@ -563,7 +563,7 @@ models:
               - fiscal_year
     columns:
       - name: stream
-        description: "MIT waste stream (Trash, Recycling, Compost, C & D, Yard Waste, Other, Hard-to-Recycle Materials)"
+        description: "MIT waste stream (Trash, Recycling, Compost, C & D, Yard Waste, Metal, Other, Hard-to-Recycle Materials)"
         data_tests: [not_null]
       - name: fiscal_year
         description: "MIT fiscal year (July-June)"

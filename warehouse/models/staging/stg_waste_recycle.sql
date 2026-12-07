@@ -6,6 +6,7 @@ WITH historical AS (
         diverted,
         tons
     FROM {{ source('raw', 'historical_waste_recycle') }}
+    WHERE service_date IS NOT NULL
 ),
 
 new_batch AS (
@@ -21,6 +22,7 @@ new_batch AS (
                     'Other',
                     'C & D',
                     'Yard Waste',
+                    'Metal',
                     'Hard-to-Recycle Materials'
                 )
                 THEN "Tons"
