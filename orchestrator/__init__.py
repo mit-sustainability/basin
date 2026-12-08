@@ -69,7 +69,7 @@ from orchestrator.resources.dropbox import DropboxResource
 from orchestrator.resources.confluence import ConfluenceResource
 from orchestrator.resources.mit_warehouse import MITWHRSResource
 from orchestrator.resources.playwright import PlaywrightBrowserResource
-from orchestrator.schedules.mitos_warehouse import schedules
+from orchestrator.schedules.mitos_warehouse import materialize_dbt_models_job, schedules
 from orchestrator.sensors.s3_bucket import sensor_ghg_manual
 
 ### TODO: Set a utility function folders, and implement recursive search for jobs and schedules.
@@ -129,6 +129,7 @@ defs = Definitions(
     + outdoor_heat_assets,
     schedules=schedules,
     jobs=[
+        materialize_dbt_models_job,
         business_asset_job,
         confluence_wiki_snapshot_job,
         knowledge_publish_job,

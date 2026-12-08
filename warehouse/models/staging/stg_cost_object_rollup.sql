@@ -1,8 +1,7 @@
 WITH cleaned AS (
     SELECT
-        CAST(
-            NULLIF(REGEXP_REPLACE(cost_collector_id, '\D', '', 'g'), '') AS INTEGER
-        ) AS cost_collector_id,
+        -- Text, as issued: S-prefixed IDs stay distinct instead of collapsing to bare numbers
+        NULLIF(TRIM(cost_collector_id), '') AS cost_collector_id,
         dlc_name,
         school_area
     FROM {{ source('raw', 'cost_object_warehouse') }}

@@ -38,7 +38,7 @@ adjusted AS (
         expense_amount,
         trip_end_date,
         expense_type,
-        CAST(cost_object AS INTEGER) AS cost_object
+        cost_object
     FROM attached
 ),
 

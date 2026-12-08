@@ -70,7 +70,7 @@ adjusted AS (
         billing,
         supplier,
         supplier_number,
-        cost_object::INTEGER AS cost_object,
+        cost_object,
         code,
         emission_factor,
         dollar_year,

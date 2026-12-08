@@ -567,7 +567,7 @@ models:
         description: "Name of the entity or department responsible for the food order."
         data_tests:
           - accepted_values:
-              values: ['Baker', 'McCormick', 'Simmons', 'New Vassar', 'Next House', 'Maseeh', 'Forbes Family', "Bosworth's", 'Catering']
+              values: ['Baker', 'McCormick', 'Simmons', 'New Vassar', 'Next House', 'Maseeh', 'Forbes Family', "Bosworth''s", 'Catering']
       - name: total_spend
         description: "Total spend on food items."
       - name: weight_co2eq

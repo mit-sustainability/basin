@@ -2,11 +2,13 @@
 
 from unittest.mock import patch, MagicMock, Mock
 
+from dagster import Failure
 import pandas as pd
 import pytest
 from orchestrator.assets.emission_factors import (
     emission_factor_useeio_v2,
     emission_factor_naics,
+    merge_bls_annual_cpi,
 )
 
 # Sample data to be returned by the mocked pd.read_excel call
@@ -571,3 +573,66 @@ def test_build_archive_rejects_release_that_parses_to_zero_rows(monkeypatch):
     monkeypatch.setattr(ef, "download_release", lambda dhub, r: "link")
     with pytest.raises(Failure, match=f"{rel.version}.*{rel.filename}.*no rows"):
         ef.build_archive(Mock(), "supply_chain_naics", lambda link, r: _one_row_parser(link, r).iloc[0:0])
+
+
+def _bls_payload(rows):
+    return {
+        "status": "REQUEST_SUCCEEDED",
+        "Results": {"series": [{"seriesID": "CUUR0000SA0", "data": rows}]},
+    }
+
+
+def test_merge_bls_annual_cpi_overrides_bundled_years_and_adds_new_ones():
+    bundled = pd.DataFrame({"year": [2023, 2024], "value": [304.702, 313.0], "series_id": "CUUR0000SA0"})
+    payload = _bls_payload(
+        [
+            {"year": "2026", "period": "M10", "value": "337.511"},  # monthly, ignored
+            {"year": "2025", "period": "M13", "value": "321.943"},
+            {"year": "2025", "period": "M10", "value": "-"},  # shutdown gap, ignored
+            {"year": "2024", "period": "M13", "value": "313.689"},
+        ]
+    )
+    out = merge_bls_annual_cpi(bundled, payload)
+    assert out[["year", "value"]].values.tolist() == [[2023, 304.702], [2024, 313.689], [2025, 321.943]]
+    assert (out["series_id"] == "CUUR0000SA0").all()
+
+
+def test_merge_bls_annual_cpi_fails_on_api_error():
+    bundled = pd.DataFrame({"year": [2024], "value": [313.689], "series_id": "CUUR0000SA0"})
+    with pytest.raises(Failure, match="BLS"):
+        merge_bls_annual_cpi(bundled, {"status": "REQUEST_NOT_PROCESSED", "message": ["daily threshold"]})
+
+
+def test_merge_bls_annual_cpi_fails_when_no_annual_averages_returned():
+    """A response without M13 rows (e.g. a v2-only request shape) must not silently add no years"""
+    bundled = pd.DataFrame({"year": [2024], "value": [313.689], "series_id": "CUUR0000SA0"})
+    with pytest.raises(Failure, match="no annual averages"):
+        merge_bls_annual_cpi(bundled, _bls_payload([{"year": "2026", "period": "M10", "value": "337.511"}]))
+
+
+def _http_response(payload=None, error=None):
+    response = Mock()
+    response.json.return_value = payload
+    response.raise_for_status.side_effect = error
+    return response
+
+
+def test_annual_cpi_index_gets_the_single_series_endpoint():
+    from orchestrator.assets import emission_factors as ef
+
+    payload = _bls_payload([{"year": "2025", "period": "M13", "value": "321.943"}])
+    with patch.object(ef.requests, "get", return_value=_http_response(payload)) as get:
+        out = ef.annual_cpi_index()
+    get.assert_called_once_with("https://api.bls.gov/publicAPI/v1/timeseries/data/CUUR0000SA0", timeout=60)
+    assert out.loc[out["year"] == 2025, "value"].tolist() == [321.943]
+    assert out["year"].min() < 2000  # bundled history kept
+
+
+def test_annual_cpi_index_fails_on_http_error():
+    import requests
+    from orchestrator.assets import emission_factors as ef
+
+    error = requests.HTTPError("503 Service Unavailable")
+    with patch.object(ef.requests, "get", return_value=_http_response(error=error)):
+        with pytest.raises(requests.HTTPError):
+            ef.annual_cpi_index()

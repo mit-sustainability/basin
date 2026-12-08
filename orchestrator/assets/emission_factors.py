@@ -7,6 +7,8 @@ versioned emission factor archive. See specs/009-emission-factor-archive/.
 
 from dataclasses import dataclass
 import re
+
+import requests
 from datetime import datetime
 from typing import Callable, Optional
 
@@ -446,14 +448,38 @@ def build_archive(
     group_name="raw",
 )
 def annual_cpi_index():
-    """Get annual CPI index from python cpi library"""
-    DEFAULT_SERIES_ID = cpi.defaults.DEFAULT_SERIES_ID
-    logger.info("Ectract the annual CPI data using the python cpi library ")
-    cpi_df = cpi.series.get_by_id(DEFAULT_SERIES_ID).to_dataframe()
-    cpi_sub = cpi_df[cpi_df["period_code"] == "M13"][["year", "value", "series_id"]].sort_values("year")
-    cpi_sub["last_update"] = datetime.now()
+    """Annual CPI-U averages: the cpi library's bundled history, with recent years from the BLS API.
 
-    return cpi_sub
+    The bundled data stops at the package's release, and `cpi.update()` needs bulk downloads BLS
+    refuses from automated clients. The public API (no key) returns the official annual averages.
+    """
+    series_id = cpi.defaults.DEFAULT_SERIES_ID
+    cpi_df = cpi.series.get_by_id(series_id).to_dataframe()
+    bundled = cpi_df[cpi_df["period_code"] == "M13"][["year", "value", "series_id"]]
+    # Single-series GET returns the latest 3 years including annual averages (M13). The multi-series
+    # POST honours a year range but only returns M13 on the keyed v2 API (`annualaverage`).
+    # ponytail: 3 years covers the gap after the bundled data (2024); switch to v2 + key if it ever doesn't
+    response = requests.get(f"https://api.bls.gov/publicAPI/v1/timeseries/data/{series_id}", timeout=60)
+    response.raise_for_status()
+    out = merge_bls_annual_cpi(bundled, response.json())
+    out["last_update"] = datetime.now()
+    return out
+
+
+def merge_bls_annual_cpi(bundled: pd.DataFrame, payload: dict) -> pd.DataFrame:
+    """Replace or add years with BLS annual averages (period M13) from a v1 API response."""
+    if payload.get("status") != "REQUEST_SUCCEEDED":
+        raise Failure(f"BLS CPI request failed: {payload.get('message')}")
+    rows = payload["Results"]["series"][0]["data"]
+    api = pd.DataFrame(
+        [{"year": int(r["year"]), "value": float(r["value"])} for r in rows if r["period"] == "M13"],
+        columns=["year", "value"],
+    )
+    if api.empty:
+        raise Failure("BLS CPI response has no annual averages (period M13); check the request format")
+    api["series_id"] = bundled["series_id"].iloc[0]
+    kept = bundled[~bundled["year"].isin(api["year"])]
+    return pd.concat([kept, api], ignore_index=True).sort_values("year", ignore_index=True)
 
 
 @asset(

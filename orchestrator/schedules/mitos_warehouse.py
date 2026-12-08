@@ -16,14 +16,18 @@ outdoor_heat_schedule = ScheduleDefinition(
     cron_schedule="0 0 * * 1",  # Monday midnight UTC
 )
 
-schedules = [
-    build_schedule_from_dbt_selection(
-        [mitos_dbt_assets],
-        job_name="materialize_dbt_models",
-        cron_schedule="0 0 * * *",
-        dbt_select="fqn:*",
-    ),
-    ScheduleDefinition(job=business_asset_job, cron_schedule="0 0 1 * *"),
-    website_content_health_schedule,
-    outdoor_heat_schedule,
-]
+materialize_dbt_models_schedule = build_schedule_from_dbt_selection(
+    [mitos_dbt_assets],
+    job_name="materialize_dbt_models",
+    cron_schedule="0 0 * * *",
+    dbt_select="fqn:*",
+)
+# The dbt helper only creates this job as the schedule's target; register it in Definitions.jobs
+# so it stays launchable manually while the schedule is unregistered.
+materialize_dbt_models_job = materialize_dbt_models_schedule.job
+
+business_travel_schedule = ScheduleDefinition(job=business_asset_job, cron_schedule="0 0 1 * *")
+
+# ponytail: all schedules paused; every job runs manually during the emission factor migration.
+# To re-enable, add the schedules above back to this list.
+schedules = []
