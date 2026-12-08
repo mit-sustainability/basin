@@ -456,13 +456,10 @@ def annual_cpi_index():
     series_id = cpi.defaults.DEFAULT_SERIES_ID
     cpi_df = cpi.series.get_by_id(series_id).to_dataframe()
     bundled = cpi_df[cpi_df["period_code"] == "M13"][["year", "value", "series_id"]]
-    this_year = datetime.now().year
-    # ponytail: v1 API allows 10 years per request and 25 requests a day; one call covers recent years
-    response = requests.post(
-        f"https://api.bls.gov/publicAPI/v1/timeseries/data/{series_id}",
-        json={"startyear": str(this_year - 9), "endyear": str(this_year), "annualaverage": True},
-        timeout=60,
-    )
+    # Single-series GET returns the latest 3 years including annual averages (M13). The multi-series
+    # POST honours a year range but only returns M13 on the keyed v2 API (`annualaverage`).
+    # ponytail: 3 years covers the gap after the bundled data (2024); switch to v2 + key if it ever doesn't
+    response = requests.get(f"https://api.bls.gov/publicAPI/v1/timeseries/data/{series_id}", timeout=60)
     response.raise_for_status()
     out = merge_bls_annual_cpi(bundled, response.json())
     out["last_update"] = datetime.now()
@@ -478,6 +475,8 @@ def merge_bls_annual_cpi(bundled: pd.DataFrame, payload: dict) -> pd.DataFrame:
         [{"year": int(r["year"]), "value": float(r["value"])} for r in rows if r["period"] == "M13"],
         columns=["year", "value"],
     )
+    if api.empty:
+        raise Failure("BLS CPI response has no annual averages (period M13); check the request format")
     api["series_id"] = bundled["series_id"].iloc[0]
     kept = bundled[~bundled["year"].isin(api["year"])]
     return pd.concat([kept, api], ignore_index=True).sort_values("year", ignore_index=True)
